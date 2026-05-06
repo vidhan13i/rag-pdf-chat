@@ -1,0 +1,77 @@
+version: "3.9"
+
+###############################################################################
+# rag-pdf-chat — Production Docker Compose
+# t3.small: 2 vCPU, 2 GB RAM — memory limits set accordingly
+###############################################################################
+
+services:
+
+  # ─────────────────────────────────────────────────────────
+  # FastAPI backend  (Python 3.11, Uvicorn, LangChain, FAISS)
+  # ─────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rag-backend
+    environment:
+      - HF_TOKEN=${HF_TOKEN}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - pdf_uploads:/app/uploads
+    restart: unless-stopped
+    mem_limit: 1200m        # leave ~800 MB for frontend + OS
+    memswap_limit: 1400m
+    cpu_shares: 768
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s     # give time for model to warm up
+    networks:
+      - app-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ─────────────────────────────────────────────────────────
+  # React frontend served by Nginx
+  # Nginx also proxies /upload, /chat, /session, /health → backend
+  # ─────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: rag-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 200m
+    memswap_limit: 250m
+    networks:
+      - app-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+###############################################################################
+# Volumes & Networks
+###############################################################################
+
+volumes:
+  pdf_uploads:
+    driver: local
+
+networks:
+  app-network:
+    driver: bridge
